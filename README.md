@@ -18,11 +18,11 @@ Everything is in **`src/lib/avatar/traits.js`**:
 
 | Block | Controls |
 |---|---|
-| `ME` | fixed features: skin/eye/hair colours and `shape` (head size, jaw, eye spacing and size, brow/nose/mouth position, ear size, neck, shoulders) |
+| `ME` | fixed features: skin/eye/hair colours and `shape` (head size, jaw, eye spacing and size, brow/nose/mouth position, ear size, neck, shoulders, arm lengths/thickness, hand size) |
 | `HAIR_STYLES` | hairline (front/side/back elevation), volume, fringe teeth, parting, spikes, quiff, curls, back length, bun |
 | `HATS` | where each hat sits, thickness, cuffs, brims, pompom chance, random tilt range |
 | `GLASSES` | size, frame/lens colours, lens opacity |
-| `TOPS` | neckline (crew, v, hood, zip, collar, turtle, jacket), pattern (check, stripes), logo |
+| `TOPS` | neckline (crew, v, hood, zip, collar, turtle, jacket), pattern (check, stripes), logo, sleeves (short/long), hood size |
 | `FACIAL` | stubble/beard coverage and thickness, mustache and goatee size |
 | `MOUTHS` | resting expressions (smile, open, width, skew, teeth) |
 | `PERSONALITY` | ranges for energy, curiosity, fidgeting and snappiness |
@@ -42,20 +42,20 @@ Preview helpers (URL query):
 
 | Input | Reaction |
 |---|---|
-| cursor | eyes, then head, then torso turn to follow it; looks around / glances at the knobs when idle |
-| loudness | bob and lip-sync; WAVE sets the style: SIN sway · SQR robotic steps · SAW ramping lean · TRI bounce |
+| cursor | eyes, then head, then torso turn to follow it; looks around / glances at the knobs / scratches its head when idle; waves hello on load and when you come back |
+| loudness | bob, lip-sync and dancing arms; WAVE sets the style: SIN sway · SQR robotic steps · SAW ramping lean · TRI bounce |
 | FM | sways with the vibrato |
-| NOISE | shivers, squints and glitches |
+| NOISE | shivers, squints, hugs itself and glitches |
 | cursor tone pitch | high: raised brows and "ooh" · low: frown |
-| cursor near the top (very loud) | winces, ducks and grits teeth |
-| click (ping) | flinches, blinks, hair and hat jiggle |
-| cursor tone on a harmonic of the generator | grins and nods |
+| cursor near the top (very loud) | covers its ears, winces, ducks and grits teeth |
+| click (ping) | flinches with hands up, blinks, hair and hat jiggle |
+| cursor tone on a harmonic of the generator | grins, nods and cheers |
 
 ## Layout
 
 - `src/lib/signal/`: synth + FFT + per-frame features (`synth.js`, pure), the shared loop (`engine.js`), audio
 - `src/lib/background/Background.svelte`: draws the background from the engine
-- `src/lib/avatar/3d/`: `build.js` (rig), `parts/` (face, hair, hats, glasses, tops), `behaviour.js` (signal → pose),
+- `src/lib/avatar/3d/`: `build.js` (rig + hand targets), `parts/` (face, hair, hats, glasses, tops, arms with two-bone IK), `behaviour.js` (signal → pose),
   `motion.js` (springs), `AvatarStage.svelte` (renderer, lazy-loaded)
 - `src/lib/avatar/svg/Avatar.svelte`: 2D fallback
 - `public/`: copied as-is (CNAME, favicons)

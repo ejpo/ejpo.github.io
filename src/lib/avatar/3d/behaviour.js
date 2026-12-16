@@ -27,6 +27,10 @@ export function createBehaviour(traits, rand = Math.random) {
     teeth: new Spring(base.teeth, 60, 1), brow: new Spring(0, 90, 0.8), browTilt: new Spring(0, 90, 0.8),
     happy: new Spring(0, 8, 1), wince: new Spring(0, 40, 1), pop: new Spring(0.75, 140, 0.45),
   };
+  const GESTURES = ['ears', 'scratch', 'cheer', 'flinch', 'groove', 'hug', 'wave'];
+  const armSprings = [0, 1].map(() => Object.fromEntries(GESTURES.map((k) => [k, new Spring(0, k === 'flinch' ? 260 : 70, 0.85)])));
+  let waveUntil = -1, waveNext = true, scratch = { until: -1, side: 1 };
+  let wasIdle = true;
   let wander = { x: 0, y: 0, until: 0 };
   let nextBlink = 1.5;
   let blinkEnd = 0;
@@ -48,6 +52,7 @@ export function createBehaviour(traits, rand = Math.random) {
       ty = clamp(I.look.y / 1.6) * P.curiosity;
     } else {
       if (now > wander.until) {
+        if (rand() < 0.15 * P.fidget) scratch = { until: now + 1.6, side: rand() < 0.5 ? -1 : 1 };
         const glancePanel = rand() < 0.2;
         wander = glancePanel
           ? { x: -0.9, y: 0.8, until: now + 1.2 }
@@ -126,7 +131,36 @@ export function createBehaviour(traits, rand = Math.random) {
     const width = S.width.step(clamp(base.width - ooh * 0.6 + wince * 0.3 + happy * (1.15 - base.width), 0.4, 1.4), dt);
     const teeth = S.teeth.step(Math.max(base.teeth, wince, happy), dt);
 
+    // --- arms ---
+    // wave hello when it appears, or when the cursor comes back after a while
+    if (waveNext || (following && wasIdle)) { waveUntil = now + 2.2; waveNext = false; }
+    wasIdle = !following && I.pointerIdle > 6;
+    const grooveW = clamp(smooth(0.12, 0.45, I.rms) * P.energy * 0.9, 0, 1) * gain;
+    const hugW = smooth(0.55, 0.95, I.noise);
+    const arms = [-1, 1].map((side, i) => {
+      let gx = 0, gy = 0;
+      switch (I.wave) {
+        case 'SIN': gx = Math.sin(now * Math.PI) * 0.3; gy = Math.cos(now * 2 * Math.PI) * 0.1; break;
+        case 'SQR': gy = (Math.sin(now * 2 * Math.PI) > 0 ? 1 : -1) * side * 0.35; break;
+        case 'SAW': gy = saw(now * 0.8 + i * 0.5) * 0.35; break;
+        case 'TRI': gy = Math.abs(tri(now * 1.6)) * 0.5; gx = -side * Math.abs(tri(now * 1.6)) * 0.15; break;
+      }
+      const target = {
+        ears: wince,
+        cheer: happy,
+        flinch: Math.exp(-I.pingAge * 5) * gain,
+        hug: hugW * (1 - wince),
+        wave: side > 0 && now < waveUntil ? 1 : 0,
+        scratch: side === scratch.side && now < scratch.until && !following ? 1 : 0,
+        groove: grooveW * (1 - wince) * (1 - happy),
+      };
+      const out = { gx: gx * gain, gy: gy * gain, wx: Math.sin(now * 12), bounce: Math.abs(Math.sin(now * 8)) };
+      for (const k of GESTURES) out[k] = Math.max(0, armSprings[i][k].step(target[k], dt));
+      return out;
+    });
+
     return {
+      arms,
       pop: S.pop.step(1, dt),
       eyeX: S.eyeX.step(clamp(tx * 1.3), dt),
       eyeY: S.eyeY.step(clamp(ty * 1.3), dt),
@@ -154,6 +188,7 @@ export function createBehaviour(traits, rand = Math.random) {
   function pop() {
     S.pop.value = 0.75;
     S.pop.vel = 0;
+    waveNext = true;
   }
   return { update, pop };
 }

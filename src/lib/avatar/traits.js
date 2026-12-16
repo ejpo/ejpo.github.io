@@ -33,8 +33,12 @@ export const ME = {
     earSize: 1,
     neckLength: 0.55,
     neckRadius: 0.3,
-    shoulderWidth: 1.75,
+    shoulderWidth: 1.45,
     torsoDepth: 0.62, // front-to-back squash of the torso
+    upperArm: 0.95, // arm segment lengths and thickness
+    forearm: 0.9,
+    armRadius: 0.17,
+    handSize: 1,
   },
 };
 
@@ -90,19 +94,22 @@ export const GLASSES = {
 
 /**
  * neckline: crew | v | hood | zip | collar | turtle | jacket · pattern: null | check | stripes
- * logo: draw a sine logo on the chest
+ * logo: draw a sine logo on the chest · sleeves: short | long
+ * hood (hood/zip necklines): { back, front } thickness of the hood at the back of the neck and where it
+ * meets at the chest, { drop } how far down the chest the two ends reach
  */
+const HOOD = { back: 0.26, front: 0.06, width: 0.36, drop: 0.5 };
 export const TOPS = {
-  tee: { neckline: 'crew' },
-  vneck: { neckline: 'v' },
-  hoodie: { neckline: 'hood' },
-  ziphoodie: { neckline: 'zip' },
-  shirt: { neckline: 'collar' },
-  flannel: { neckline: 'collar', pattern: 'check' },
-  turtleneck: { neckline: 'turtle' },
-  stripes: { neckline: 'crew', pattern: 'stripes' },
-  jacket: { neckline: 'jacket' },
-  graphic: { neckline: 'crew', logo: true },
+  tee: { neckline: 'crew', sleeves: 'short' },
+  vneck: { neckline: 'v', sleeves: 'short' },
+  hoodie: { neckline: 'hood', sleeves: 'long', hood: HOOD },
+  ziphoodie: { neckline: 'zip', sleeves: 'long', hood: HOOD },
+  shirt: { neckline: 'collar', sleeves: 'long' },
+  flannel: { neckline: 'collar', pattern: 'check', sleeves: 'long' },
+  turtleneck: { neckline: 'turtle', sleeves: 'long' },
+  stripes: { neckline: 'crew', pattern: 'stripes', sleeves: 'long' },
+  jacket: { neckline: 'jacket', sleeves: 'long' },
+  graphic: { neckline: 'crew', logo: true, sleeves: 'short' },
 };
 
 /**

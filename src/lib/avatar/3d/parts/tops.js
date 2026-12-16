@@ -1,31 +1,124 @@
 import * as THREE from 'three';
 import { toon, part } from '../materials.js';
 import { TOPS, ME, shade } from '../../traits.js';
+import { smoothstep, lerp } from '../head.js';
 
 /** Torso profile (radius, y) from the neck down, in torso-local units (y = 0 at the top). */
-function profile(shape) {
+export function profile(shape) {
   const W = shape.shoulderWidth, n = shape.neckRadius;
   const curve = new THREE.SplineCurve([
     new THREE.Vector2(n * 0.9, 0.06),
     new THREE.Vector2(n * 1.6, -0.04),
-    new THREE.Vector2(W * 0.72, -0.28),
-    new THREE.Vector2(W * 0.97, -0.75),
-    new THREE.Vector2(W, -1.4),
-    new THREE.Vector2(W * 1.02, -3.4),
+    new THREE.Vector2(W * 0.72, -0.26),
+    new THREE.Vector2(W * 0.95, -0.62),
+    new THREE.Vector2(W * 0.92, -1.2),
+    new THREE.Vector2(W * 0.88, -3.4),
   ]);
-  return curve.getSpacedPoints(48);
+  return curve.getSpacedPoints(64);
 }
 
-/** Front surface z of the torso at height y. */
-function frontZ(pts, y, depth) {
+/** Torso radius at height y. */
+export function radiusAt(pts, y) {
   for (let i = 1; i < pts.length; i++) {
     if (pts[i].y <= y) {
       const a = pts[i - 1], b = pts[i];
       const t = (y - a.y) / (b.y - a.y || 1);
-      return (a.x + (b.x - a.x) * t) * depth;
+      return a.x + (b.x - a.x) * t;
     }
   }
-  return pts[pts.length - 1].x * depth;
+  return pts[pts.length - 1].x;
+}
+const frontZ = (pts, y, depth) => radiusAt(pts, y) * depth;
+
+/** Point on the torso at angle phi (0 = front, ±π/2 = sides) and height y, with its outward normal. */
+function torsoFrame(pts, depth, phi, y) {
+  const at = (p, yy) => {
+    const r = radiusAt(pts, yy);
+    return new THREE.Vector3(Math.sin(p) * r, yy, Math.cos(p) * r * depth);
+  };
+  const pos = at(phi, y);
+  const dy = at(phi, y - 0.01).sub(at(phi, y + 0.01));
+  const dp = at(phi + 0.01, y).sub(at(phi - 0.01, y));
+  const n = new THREE.Vector3().crossVectors(dp, dy).normalize();
+  if (n.dot(new THREE.Vector3(pos.x, 0, pos.z)) < 0) n.negate();
+  return { pos, normal: n };
+}
+
+/**
+ * A hood lying on the shoulders: a tube that follows the torso surface around the back of the neck,
+ * thick at the back and tapering to a V at the chest. Half sunk into the torso so there's no seam,
+ * with a darker lining on the side facing the neck.
+ */
+function hoodGeometry(pts, depth, H, outer, lining) {
+  const SEG = 72, RING = 18, MAXT = (163 * Math.PI) / 180;
+  const centers = [], frames = [];
+  for (let i = 0; i <= SEG; i++) {
+    const s = (i / SEG) * 2 - 1; // -1..1 across the back
+    const u = Math.abs(s); // 0 at the back, 1 at the front ends
+    const phi = Math.PI + s * MAXT;
+    const y = -0.08 - 0.08 * smoothstep(0, 0.6, u) - H.drop * smoothstep(0.62, 1, u);
+    const { pos, normal } = torsoFrame(pts, depth, phi, y);
+    const taper = Math.min(1, (1 - u) * 14); // close the ends
+    const h = lerp(H.back, H.front, u ** 1.3) * taper;
+    const w = lerp(H.width, H.front * 1.6, u ** 1.5) * Math.max(0.15, taper);
+    centers.push(pos.addScaledVector(normal, h * 0.4));
+    frames.push({ normal, h, w });
+  }
+  const P = [], C = [], idx = [];
+  const col = new THREE.Color(), cO = new THREE.Color(outer), cL = new THREE.Color(lining);
+  for (let i = 0; i <= SEG; i++) {
+    const c = centers[i];
+    const T = centers[Math.min(SEG, i + 1)].clone().sub(centers[Math.max(0, i - 1)]).normalize();
+    const N = frames[i].normal.clone().addScaledVector(T, -frames[i].normal.dot(T)).normalize();
+    const B = new THREE.Vector3().crossVectors(T, N);
+    // which way is "towards the neck" for the lining
+    const toNeck = new THREE.Vector3(-c.x, 0, -c.z).normalize();
+    for (let j = 0; j < RING; j++) {
+      const a = (j / RING) * Math.PI * 2;
+      const off = B.clone().multiplyScalar(Math.cos(a) * frames[i].w).addScaledVector(N, Math.sin(a) * frames[i].h);
+      P.push(c.x + off.x, c.y + off.y, c.z + off.z);
+      const inner = off.clone().normalize().dot(toNeck);
+      col.copy(cO).lerp(cL, smoothstep(0.1, 0.5, inner) * smoothstep(-0.2, 0.3, Math.sin(a)));
+      C.push(col.r, col.g, col.b);
+    }
+  }
+  for (let i = 0; i < SEG; i++) {
+    for (let j = 0; j < RING; j++) {
+      const a = i * RING + j, b = i * RING + ((j + 1) % RING), c = a + RING, d = b + RING;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return { geometry: g, ends: [centers[1], centers[SEG - 1]] };
+}
+
+/** Repeating fabric texture (for sleeves). */
+export function fabric(t) {
+  const T = TOPS[t.top];
+  if (!T.pattern) return null;
+  const S = 64;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  c.fillStyle = t.c1;
+  c.fillRect(0, 0, S, S);
+  c.fillStyle = t.c2;
+  if (T.pattern === 'check') {
+    c.globalAlpha = 0.5;
+    c.fillRect(20, 0, 22, S);
+    c.fillRect(0, 20, S, 22);
+  } else {
+    c.fillRect(0, 0, S, S / 2);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(T.pattern === 'check' ? 3 : 1, T.pattern === 'check' ? 3 : 4);
+  return tex;
 }
 
 /** Paint the shirt front: canvas covers x ∈ [-2, 2], y ∈ [0, -4] seen from the front. */
@@ -133,20 +226,22 @@ export function buildTop(t, shape) {
     ring.scale.z = 0.95;
     g.add(ring);
   }
-  if (T.neckline === 'hood' || T.neckline === 'zip') {
-    const hood = part(new THREE.TorusGeometry(0.58, 0.2, 12, 36).rotateX(Math.PI / 2 - 0.35), dark);
-    hood.position.set(0, 0.05, -0.12);
-    hood.scale.set(1.1, 1, 0.85);
-    g.add(hood);
+  if (T.hood) {
+    const { geometry, ends } = hoodGeometry(pts, depth, T.hood, shade(t.c1, -0.08), shade(t.c1, -0.45));
+    g.add(part(geometry, toon('#ffffff', { vertexColors: true })));
     if (T.neckline === 'hood') {
-      for (const side of [-1, 1]) {
-        const y0 = -0.1, len = 0.7;
-        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, len, 6), toon(t.c2));
-        cord.position.set(side * 0.16, y0 - len / 2, frontZ(pts, y0 - len / 2, depth) + 0.03);
-        cord.rotation.x = -0.25;
-        const tip = part(new THREE.SphereGeometry(0.045, 10, 8), toon(t.c2), { outline: 0.01 });
-        tip.position.set(side * 0.16, y0 - len, frontZ(pts, y0 - len, depth) + 0.04);
-        g.add(cord, tip);
+      // drawstrings hang from the hood's two front ends
+      for (const end of ends) {
+        const len = 0.6;
+        const top = end.clone();
+        const bottom = new THREE.Vector3(end.x * 0.8, end.y - len, frontZ(pts, end.y - len, depth) + 0.04);
+        const mid = top.clone().lerp(bottom, 0.5);
+        mid.z = Math.max(mid.z, frontZ(pts, mid.y, depth) + 0.05);
+        const cord = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([top, mid, bottom]), 12, 0.02, 6);
+        g.add(new THREE.Mesh(cord, toon(t.c2)));
+        const tip = part(new THREE.CylinderGeometry(0.035, 0.035, 0.1, 8), toon(shade(t.c2, -0.2)), { outline: 0.01 });
+        tip.position.copy(bottom).add(new THREE.Vector3(0, -0.04, 0));
+        g.add(tip);
       }
     }
   }
