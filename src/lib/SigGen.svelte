@@ -1,7 +1,7 @@
 <script>
   import Knob from './Knob.svelte';
-  import { WAVES } from './dsp.js';
-  import { startAudio, stopAudio } from './audio.js';
+  import { WAVES } from './signal/dsp.js';
+  import { startAudio, stopAudio } from './signal/audio.js';
 
   let { params } = $props();
   let audio = $state(false);

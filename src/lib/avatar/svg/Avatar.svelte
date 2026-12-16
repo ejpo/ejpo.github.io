@@ -1,5 +1,5 @@
 <script>
-  import { ME, shade } from './traits.js';
+  import { ME, shade } from '../traits.js';
 
   /** t: traits from generate(); look: {x, y} in -1..1 for the eyes */
   let { t, look = { x: 0, y: 0 } } = $props();

@@ -1,56 +1,95 @@
 <script>
-  import Background from './lib/Background.svelte';
+  import { onMount } from 'svelte';
+  import Background from './lib/background/Background.svelte';
   import SigGen from './lib/SigGen.svelte';
-  import Avatar from './lib/avatar/Avatar.svelte';
+  import SvgAvatar from './lib/avatar/svg/Avatar.svelte';
   import { generate, randomSeed } from './lib/avatar/traits.js';
+  import { start, subscribe } from './lib/signal/engine.js';
 
   const params = $state({ wave: 'SQR', freq: 220, fm: 0.15, noise: 0.08 });
 
+  // ?hair=afro&hat=none&glasses=pixel&top=hoodie&facial=beard&mouth=grin pins parts (handy for previewing)
+  const query = new URLSearchParams(location.search);
+  const PINNED = ['hair', 'hat', 'glasses', 'top', 'facial', 'mouth'];
+  const make = (seed) => {
+    const t = generate(seed);
+    for (const k of PINNED) if (query.has(k)) t[k] = query.get(k) === 'none' ? null : query.get(k);
+    return t;
+  };
   const fromHash = parseInt(location.hash.slice(1), 16);
-  let traits = $state(generate(Number.isFinite(fromHash) ? fromHash : randomSeed()));
+  let traits = $state(make(Number.isFinite(fromHash) ? fromHash : randomSeed()));
   let seedHex = $derived(traits.seed.toString(16).padStart(6, '0').toUpperCase());
 
   function reroll() {
-    traits = generate(randomSeed());
+    traits = make(randomSeed());
     history.replaceState(null, '', `#${seedHex.toLowerCase()}`);
   }
 
+  // 3D avatar is loaded after first paint; the SVG one shows until it's ready (and stays if WebGL fails)
+  const want3d = !new URLSearchParams(location.search).has('svg');
+  let Stage = $state(null);
+  let ready3d = $state(false);
+
   let level = $state(0);
   let look = $state({ x: 0, y: 0 });
-  let circle;
+  let circle = $state();
 
-  function onpointermove(e) {
-    if (!circle) return;
-    const r = circle.getBoundingClientRect();
-    look = {
-      x: (e.clientX - (r.left + r.width / 2)) / (r.width * 0.9),
-      y: (e.clientY - (r.top + r.height * 0.45)) / (r.height * 0.9),
-    };
+  onMount(() => {
+    const stop = start(params);
+    const off = subscribe((fr) => {
+      level = fr.rms;
+      if (ready3d || !circle) return;
+      const r = circle.getBoundingClientRect();
+      look = {
+        x: (fr.pointer.x - (r.left + r.width / 2)) / (r.width * 0.9),
+        y: (fr.pointer.y - (r.top + r.height * 0.45)) / (r.height * 0.9),
+      };
+    });
+    if (want3d && hasWebGL()) {
+      import('./lib/avatar/3d/AvatarStage.svelte').then((m) => (Stage = m.default)).catch(() => {});
+    }
+    return () => { off(); stop(); };
+  });
+
+  function hasWebGL() {
+    try {
+      return !!document.createElement('canvas').getContext('webgl2');
+    } catch {
+      return false;
+    }
   }
+
   function onkeydown(e) {
     if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && e.target === document.body) reroll();
   }
 </script>
 
-<svelte:window {onpointermove} {onkeydown} />
+<svelte:window {onkeydown} />
 
-<Background {params} onlevel={(v) => (level = v)} />
+<Background />
 
 <main>
   <h1 class="sr-only">Ethan O'Donnell</h1>
   <div class="stage" style="--lvl: {Math.min(1, level / 1.2)}; --ring: {traits.ring}">
     <div class="ring" aria-hidden="true"></div>
     <button class="circle" bind:this={circle} onclick={reroll} aria-label="Randomise outfit">
-      {#key traits.seed}
-        <div class="pop"><Avatar t={traits} {look} /></div>
-      {/key}
+      {#if !ready3d}
+        {#key traits.seed}
+          <div class="pop"><SvgAvatar t={traits} {look} /></div>
+        {/key}
+      {/if}
+      {#if Stage}
+        <div class="three" class:show={ready3d}>
+          <Stage {traits} onready={() => (ready3d = true)} onfail={() => { Stage = null; ready3d = false; }} />
+        </div>
+      {/if}
     </button>
     <span class="seed" aria-live="polite">ID #{seedHex}</span>
   </div>
 </main>
 
 <SigGen {params} />
-<p class="hint">move to add a tone · click to ping · click me (or press R) for a new outfit</p>
+<p class="hint">move to add a tone · find a harmonic · click to ping · click me (or R) for a new outfit</p>
 
 <style>
   main {
@@ -72,8 +111,7 @@
     position: absolute;
     inset: -14px;
     border-radius: 50%;
-    background:
-      repeating-conic-gradient(from 0deg, var(--ring) 0 0.6deg, transparent 0.6deg 6deg);
+    background: repeating-conic-gradient(from 0deg, var(--ring) 0 0.6deg, transparent 0.6deg 6deg);
     mask: radial-gradient(circle, transparent 66%, #000 67%, #000 70%, transparent 71%);
     -webkit-mask: radial-gradient(circle, transparent 66%, #000 67%, #000 70%, transparent 71%);
     opacity: calc(0.35 + var(--lvl) * 0.65);
@@ -96,8 +134,9 @@
       inset 0 0 30px rgba(0, 0, 0, 0.6);
     transition: border-color 300ms;
   }
-  .circle:active .pop { transform: scale(0.97); }
   .pop { width: 100%; height: 100%; animation: pop 380ms cubic-bezier(0.3, 1.5, 0.5, 1); }
+  .three { position: absolute; inset: 0; opacity: 0; transition: opacity 300ms; }
+  .three.show { opacity: 1; }
   .seed {
     position: absolute;
     left: 50%;

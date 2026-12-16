@@ -1,12 +1,9 @@
 <script>
-  import { FS, N, fft, hann, harmonics } from './dsp.js';
-  import { live } from './audio.js';
-
-  /** params: { wave, freq, fm, noise }. onlevel(rms) is called every frame. */
-  let { params, onlevel } = $props();
+  import { FS } from '../signal/dsp.js';
+  import { BINS } from '../signal/synth.js';
+  import { subscribe, onPing } from '../signal/engine.js';
 
   let canvas;
-  const BINS = N / 2;
   const WF_ROWS = 240;
 
   $effect(() => {
@@ -18,15 +15,7 @@
     wctx.fillStyle = '#000';
     wctx.fillRect(0, 0, BINS, WF_ROWS);
     const row = wctx.createImageData(BINS, 1);
-
-    const buf = new Float64Array(N);
-    const re = new Float64Array(N);
-    const im = new Float64Array(N);
     const spec = new Float64Array(BINS);
-    let phase = 0;
-    let mphase = 0;
-    let burst = 0;
-    const mouse = { x: 0, y: 0, active: false, amp: 0 };
     const ripples = [];
     let W = 0, H = 0, dpr = 1;
 
@@ -38,70 +27,27 @@
       canvas.height = H * dpr;
     };
     resize();
-
-    const onMove = (e) => {
-      mouse.x = e.clientX;
-      mouse.y = e.clientY;
-      mouse.active = e.pointerType !== 'touch' || e.buttons > 0 || e.type === 'pointerdown';
-    };
-    const onDown = (e) => {
-      if (e.target.closest?.('.panel, button, a, [role=slider]')) return;
-      onMove(e);
-      burst = 1;
-      ripples.push({ x: e.clientX, y: e.clientY, t: 0 });
-    };
-    const onUp = (e) => { if (e.pointerType === 'touch') mouse.active = false; };
-    const onLeave = () => (mouse.active = false);
-
     addEventListener('resize', resize);
-    addEventListener('pointermove', onMove);
-    addEventListener('pointerdown', onDown);
-    addEventListener('pointerup', onUp);
-    document.documentElement.addEventListener('pointerleave', onLeave);
+    const offPing = onPing((x, y) => ripples.push({ x, y, t: 0 }));
 
     const color = (v) => [v ** 4 * 255, 6 + v ** 1.8 * 249, 8 + v ** 3 * 170];
     const fmt = (f) => (f >= 1000 ? `${(f / 1000).toFixed(2)} kHz` : `${Math.round(f)} Hz`);
 
-    let raf;
-    const frame = (ms) => {
-      raf = requestAnimationFrame(frame);
-      const now = ms / 1000;
-      const { wave, freq, fm, noise } = params;
-
-      // --- synthesise one block ---
-      const f0 = freq * (1 + fm * 0.3 * Math.sin(2 * Math.PI * 0.35 * now));
-      const hs = harmonics(wave, f0);
-      mouse.amp += ((mouse.active ? 0.25 + 0.75 * (1 - mouse.y / H) : 0) - mouse.amp) * 0.15;
-      const mf = (mouse.x / W) * (FS / 2);
-      let energy = 0;
-      for (let i = 0; i < N; i++) {
-        phase = (phase + f0 / FS) % 1;
-        mphase = (mphase + mf / FS) % 1;
-        let s = 0;
-        for (const [k, a] of hs) s += a * Math.sin(2 * Math.PI * k * phase);
-        s = s * 0.5 + mouse.amp * 0.7 * Math.sin(2 * Math.PI * mphase);
-        s += (noise * 0.6 + burst) * (Math.random() * 2 - 1);
-        buf[i] = s;
-        energy += s * s;
-      }
-      burst *= 0.82;
-      Object.assign(live, { f0, mouseFreq: mf, mouseAmp: mouse.amp, burst });
-      onlevel?.(Math.sqrt(energy / N));
-
-      // --- FFT ---
-      for (let i = 0; i < N; i++) { re[i] = buf[i] * hann[i]; im[i] = 0; }
-      fft(re, im);
+    const draw = (fr) => {
+      const { buf, level } = fr.synth;
+      const N = buf.length;
       for (let b = 0; b < BINS; b++) {
-        const mag = (Math.hypot(re[b], im[b]) * 4) / N;
-        const v = Math.max(0, Math.min(1, (20 * Math.log10(mag + 1e-9) + 66) / 66));
+        const v = level[b];
         spec[b] = v > spec[b] ? v : spec[b] * 0.88 + v * 0.12;
         const [r, g, bl] = color(v);
-        row.data.set([r, g, bl, 255], b * 4);
+        row.data[b * 4] = r;
+        row.data[b * 4 + 1] = g;
+        row.data[b * 4 + 2] = bl;
+        row.data[b * 4 + 3] = 255;
       }
       wctx.drawImage(wf, 0, 0, BINS, WF_ROWS - 1, 0, 1, BINS, WF_ROWS - 1);
       wctx.putImageData(row, 0, 0);
 
-      // --- draw ---
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#06080b';
       ctx.fillRect(0, 0, W, H);
@@ -163,10 +109,10 @@
       // click ripples
       for (let i = ripples.length - 1; i >= 0; i--) {
         const rp = ripples[i];
-        rp.t += 1 / 60;
+        rp.t += fr.dt;
         if (rp.t > 1) { ripples.splice(i, 1); continue; }
         for (let k = 0; k < 3; k++) {
-          const r = (rp.t * 260 - k * 26);
+          const r = rp.t * 260 - k * 26;
           if (r <= 0) continue;
           ctx.beginPath();
           ctx.arc(rp.x, rp.y, r, 0, Math.PI * 2);
@@ -177,29 +123,29 @@
       }
 
       // cursor marker
-      if (mouse.amp > 0.02) {
-        const x = Math.round(mouse.x) + 0.5;
+      const { tone, pointer } = fr;
+      if (tone.amp > 0.02) {
+        const x = Math.round(pointer.x) + 0.5;
         ctx.setLineDash([3, 4]);
-        ctx.strokeStyle = `rgba(255,122,47,${Math.min(1, mouse.amp) * 0.7})`;
+        ctx.strokeStyle = `rgba(255,122,47,${Math.min(1, tone.amp) * 0.7})`;
         ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = `rgba(255,150,90,${Math.min(1, mouse.amp * 1.5)})`;
+        ctx.fillStyle = `rgba(255,150,90,${Math.min(1, tone.amp * 1.5)})`;
         ctx.font = '11px ui-monospace, monospace';
-        const label = `${fmt(mf)} · ${(20 * Math.log10(mouse.amp * 0.7 + 1e-6)).toFixed(1)} dBFS`;
-        const tx = mouse.x + 10 + ctx.measureText(label).width > W ? mouse.x - 10 - ctx.measureText(label).width : mouse.x + 10;
-        ctx.fillText(label, tx, Math.max(16, mouse.y - 12));
+        let label = `${fmt(tone.freq)} · ${(20 * Math.log10(tone.amp * 0.7 + 1e-6)).toFixed(1)} dBFS`;
+        if (fr.harmony > 0.5) label += ` · harmonic ×${Math.round(tone.freq / fr.f0)}`;
+        const w = ctx.measureText(label).width;
+        const tx = pointer.x + 10 + w > W ? pointer.x - 10 - w : pointer.x + 10;
+        ctx.fillText(label, tx, Math.max(16, pointer.y - 12));
       }
     };
-    raf = requestAnimationFrame(frame);
 
+    const off = subscribe(draw);
     return () => {
-      cancelAnimationFrame(raf);
+      off();
+      offPing();
       removeEventListener('resize', resize);
-      removeEventListener('pointermove', onMove);
-      removeEventListener('pointerdown', onDown);
-      removeEventListener('pointerup', onUp);
-      document.documentElement.removeEventListener('pointerleave', onLeave);
     };
   });
 </script>
