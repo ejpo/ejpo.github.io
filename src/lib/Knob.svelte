@@ -1,112 +1,98 @@
 <script>
-  /** Rotary tuning knob. Calls onturn(degrees) as it's dragged, scrolled or keyed. */
-  let { onturn, disabled = false, label = 'Tuning', valuetext = '', valuenow = 0, min = 0, max = 100 } = $props();
+  /**
+   * Small synth-style knob. Drag up/down (or sideways), scroll, or use the arrow keys.
+   * Continuous: min/max (log for frequency). Stepped: pass `options`.
+   */
+  let { value = $bindable(), min = 0, max = 1, log = false, options = null, label, format = (v) => v } = $props();
 
-  let angle = $state(0);
-  let el;
-  let last = null;
+  const SWEEP = 270;
+  let norm = $derived.by(() => {
+    if (options) return options.indexOf(value) / (options.length - 1);
+    return log ? Math.log(value / min) / Math.log(max / min) : (value - min) / (max - min);
+  });
 
-  function turn(deg) {
-    if (disabled || !deg) return;
-    angle += deg;
-    onturn?.(deg);
+  function setNorm(n) {
+    n = Math.max(0, Math.min(1, n));
+    if (options) value = options[Math.round(n * (options.length - 1))];
+    else value = log ? min * (max / min) ** n : min + (max - min) * n;
   }
 
-  function pointerAngle(e) {
-    const r = el.getBoundingClientRect();
-    return (Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180) / Math.PI;
-  }
-
+  let drag = null;
   function down(e) {
-    if (disabled) return;
-    el.setPointerCapture(e.pointerId);
-    last = pointerAngle(e);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, n: norm };
     e.preventDefault();
   }
   function move(e) {
-    if (last === null) return;
-    const a = pointerAngle(e);
-    let d = a - last;
-    if (d > 180) d -= 360;
-    if (d < -180) d += 360;
-    last = a;
-    turn(d);
+    if (!drag) return;
+    const d = (drag.y - e.clientY + (e.clientX - drag.x)) / 160;
+    setNorm(drag.n + d);
   }
-  function up() { last = null; }
+  const up = () => (drag = null);
 
+  const stepSize = () => (options ? 1 / (options.length - 1) : 0.02);
   function wheel(e) {
-    if (disabled) return;
     e.preventDefault();
-    turn((e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? 90 : 12));
+    setNorm(norm + (e.deltaY < 0 ? 1 : -1) * stepSize());
   }
-
   function key(e) {
-    const steps = { ArrowUp: 12, ArrowRight: 12, ArrowDown: -12, ArrowLeft: -12, PageUp: 180, PageDown: -180 };
-    if (e.key in steps) {
+    const dir = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (dir) {
       e.preventDefault();
-      turn(steps[e.key] * (e.shiftKey ? 8 : 1));
+      setNorm(norm + dir * stepSize() * (e.shiftKey ? 5 : 1));
     }
   }
 
-  const ridges = Array.from({ length: 32 }, (_, i) => i * (360 / 32));
+  let angle = $derived(-SWEEP / 2 + norm * SWEEP);
+  const arc = (n) => {
+    const a = ((-SWEEP / 2 + n * SWEEP - 90) * Math.PI) / 180;
+    return [Math.cos(a) * 26, Math.sin(a) * 26];
+  };
+  let arcPath = $derived.by(() => {
+    const [x0, y0] = arc(0);
+    const [x1, y1] = arc(Math.max(0.001, norm));
+    return `M${x0} ${y0} A26 26 0 ${norm * SWEEP > 180 ? 1 : 0} 1 ${x1} ${y1}`;
+  });
 </script>
 
-<div
-  class="knob"
-  class:disabled
-  bind:this={el}
-  role="slider"
-  tabindex={disabled ? -1 : 0}
-  aria-label={label}
-  aria-valuetext={valuetext}
-  aria-valuenow={valuenow}
-  aria-valuemin={min}
-  aria-valuemax={max}
-  aria-disabled={disabled}
-  onpointerdown={down}
-  onpointermove={move}
-  onpointerup={up}
-  onpointercancel={up}
-  onwheel={wheel}
-  onkeydown={key}
->
-  <svg viewBox="-60 -60 120 120">
-    <defs>
-      <radialGradient id="knob-face" cx="35%" cy="30%" r="80%">
-        <stop offset="0" stop-color="#4a4f59" />
-        <stop offset="0.6" stop-color="#2a2d33" />
-        <stop offset="1" stop-color="#17191d" />
-      </radialGradient>
-    </defs>
-    {#each Array.from({ length: 21 }, (_, i) => -135 + i * 13.5) as t}
-      <line x1="0" y1="-57" x2="0" y2={t % 27 === 0 ? -52 : -54} transform="rotate({t})" class="tick" />
-    {/each}
-    <g transform="rotate({angle})">
-      <circle r="48" fill="#111317" />
-      {#each ridges as r}
-        <rect x="-1.5" y="-49" width="3" height="7" rx="1" transform="rotate({r})" fill="#3a3e46" />
-      {/each}
-      <circle r="42" fill="url(#knob-face)" stroke="#0c0d10" stroke-width="1" />
-      <circle cx="0" cy="-32" r="4.5" class="dot" />
-    </g>
-    <circle r="12" fill="#1a1c20" stroke="#3a3e46" />
-    <circle r="7" fill="var(--accent)" opacity="0.85" />
-  </svg>
+<div class="wrap">
+  <div
+    class="knob"
+    role="slider"
+    tabindex="0"
+    aria-label={label}
+    aria-valuemin={options ? 0 : min}
+    aria-valuemax={options ? options.length - 1 : max}
+    aria-valuenow={options ? options.indexOf(value) : value}
+    aria-valuetext={String(format(value))}
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={up}
+    onwheel={wheel}
+    onkeydown={key}
+  >
+    <svg viewBox="-32 -32 64 64">
+      <path d={(() => { const [a, b] = arc(0); const [c, d] = arc(1); return `M${a} ${b} A26 26 0 1 1 ${c} ${d}`; })()} class="track" />
+      <path d={arcPath} class="fill" />
+      <g transform="rotate({angle})">
+        <circle r="19" class="face" />
+        <line x1="0" y1="-8" x2="0" y2="-16" class="ptr" />
+      </g>
+    </svg>
+  </div>
+  <span class="label">{label}</span>
+  <span class="val">{format(value)}</span>
 </div>
 
 <style>
-  .knob {
-    width: 100%;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    cursor: grab;
-    touch-action: none;
-    filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.6));
-  }
-  .knob:active { cursor: grabbing; }
-  .knob.disabled { cursor: default; opacity: 0.85; }
-  svg { width: 100%; height: 100%; display: block; }
-  .tick { stroke: #5a606b; stroke-width: 1.5; }
-  .dot { fill: var(--accent); filter: drop-shadow(0 0 3px var(--accent)); }
-  .disabled .dot { fill: #553420; filter: none; }
+  .wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 64px; }
+  .knob { width: 56px; height: 56px; cursor: ns-resize; touch-action: none; border-radius: 50%; }
+  svg { width: 100%; height: 100%; overflow: visible; }
+  .track { fill: none; stroke: rgba(255, 255, 255, 0.08); stroke-width: 3; stroke-linecap: round; }
+  .fill { fill: none; stroke: var(--phosphor); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 3px var(--phosphor)); }
+  .face { fill: #1b1f25; stroke: #3a404a; stroke-width: 1.5; }
+  .ptr { stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+  .label { font-size: 9px; letter-spacing: 0.2em; color: #6b727d; margin-top: 2px; }
+  .val { font-size: 11px; color: var(--phosphor); min-height: 1.2em; }
 </style>
